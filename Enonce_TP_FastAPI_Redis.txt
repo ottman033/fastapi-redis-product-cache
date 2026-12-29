@@ -1,0 +1,351 @@
+﻿============================================================================
+TP : ACCÉLÉRER UNE LISTE DE PRODUITS AVEC FASTAPI ET REDIS
+============================================================================
+
+Durée : environ 2 h   |   Langage : Python   |   Note sur 20   |   Sans
+Docker
+
+Nom et prénom : ......................................................
+Date : ........................
+
+
+============================================================================
+1. LE BUT DU TP
+============================================================================
+
+Une boutique affiche ses 20 produits les mieux notés. À chaque visite, la
+base de données recalcule la moyenne de 200 000 avis : c'est lent. Vous
+allez créer une base Redis qui garde le résultat, puis mesurer le gain.
+
+--- Comment ça marche ---
+
+  1. Le navigateur demande la liste à FastAPI.
+  2. FastAPI cherche d'abord une copie dans Redis.
+  3. La copie est là : la réponse part tout de suite.
+  4. Elle n'est pas là : FastAPI lit la base SQLite, puis garde une copie
+     dans Redis pendant 60 secondes.
+
+--- Les mots utiles ---
+
+Mot             | Ce que ça veut dire
+----------------+-----------------------------------------------------------
+FastAPI         | Un outil Python pour créer un site ou un service web.
+Adresse (route) | Ce que l'on demande au serveur. Exemple :
+                | /produits/sans-redis
+SQLite          | Une base de données rangée dans un simple fichier.
+Redis           | Une base très rapide, qui travaille dans la mémoire vive.
+                | On y range des valeurs sous un nom, la clé.
+Cache           | Une copie rapide de ce que l'on demande souvent.
+TTL             | Le nombre de secondes avant qu'une clé soit effacée.
+
+--- Les fichiers ---
+
+Fichier     | À quoi il sert
+------------+-------------------------------------------------------
+cache.py    | À compléter : exercices 2, 3 et 5.
+main.py     | À compléter : exercice 4. C'est l'application FastAPI.
+base.py     | La base SQLite. Elle est créée au premier lancement.
+verifier.py | Vous dit si chaque exercice est réussi.
+mesure.py   | Simule plusieurs clients en même temps.
+
+
+============================================================================
+EXERCICE 1 : CRÉER LA BASE REDIS (3 POINTS)
+============================================================================
+
+But : installer Redis, le démarrer et lui donner ses premières commandes.
+
+--- A. Installer et démarrer Redis ---
+
+Windows. Redis n'existe pas directement pour Windows. On installe Memurai
+Developer, une version compatible et gratuite pour apprendre. Ouvrez un
+terminal en tant qu'administrateur :
+
+    winget install -e --id Memurai.MemuraiDeveloper
+
+Memurai démarre tout seul après l'installation, puis à chaque démarrage de
+Windows. Si winget n'existe pas sur votre ordinateur, téléchargez Memurai
+Developer sur memurai.com.
+
+Mac (avec Homebrew) :
+
+    brew install redis
+    brew services start redis
+
+Linux (Ubuntu ou Debian) :
+
+    sudo apt update
+    sudo apt install redis-server
+    sudo service redis-server start
+
+--- B. Parler à Redis ---
+
+Ouvrez un nouveau terminal, puis tapez memurai-cli (Windows) ou redis-cli
+(Mac, Linux). Tapez ensuite ces commandes une par une et notez les
+réponses :
+
+Commande                  | Ce qu'elle fait                | Réponse obtenue
+--------------------------+--------------------------------+----------------
+PING                      | Redis est-il là ?              |
+SET essai "bonjour" EX 60 | Range « bonjour » pour 60      |
+                          | secondes                       |
+GET essai                 | Lit la valeur                  |
+TTL essai                 | Combien de secondes            |
+                          | reste-t-il ?                   |
+DEL essai                 | Supprime la clé                |
+GET essai                 | Lit à nouveau                  |
+
+Tapez exit pour sortir.
+
+Question 1. Que répond le dernier GET ? Pourquoi ?
+
+............................................................................
+............................................................................
+............................................................................
+
+
+============================================================================
+2. LANCER L'APPLICATION
+============================================================================
+
+Ouvrez un terminal dans le dossier du TP (celui qui contient main.py).
+
+    python -m pip install -r requirements.txt
+    python -m uvicorn main:app --reload
+
+Ouvrez http://127.0.0.1:8000 : la liste s'affiche, lue dans la base SQLite.
+La page http://127.0.0.1:8000/docs montre toutes les adresses de
+l'application.
+
+Avec --reload, l'application redémarre à chaque fois que vous enregistrez un
+fichier. Laissez ce terminal ouvert, et ouvrez-en un second pour vérifier
+votre travail :
+
+    python verifier.py
+
+Au début, seul l'exercice 1 est réussi. C'est normal.
+
+--- En cas de problème ---
+
+Ce que vous voyez                  | Que faire ?
+-----------------------------------+----------------------------------------
+« Redis ne répond pas » (Windows)  | Terminal administrateur :
+                                   | net start Memurai
+« Redis ne répond pas » (Mac)      | brew services start redis
+« Redis ne répond pas » (Linux)    | sudo service redis-server start
+memurai-cli est introuvable        | Fermez le terminal et ouvrez-en un
+                                   | nouveau. Sinon, tapez :
+                                   | "C:\Program Files\Memurai\memurai-cli.exe"
+La commande python est introuvable | Essayez py (Windows) ou python3 (Mac,
+                                   | Linux).
+« Could not import module main »   | Le terminal n'est pas dans le bon
+                                   | dossier.
+Le port 8000 est déjà utilisé      | Ajoutez --port 8001 et ouvrez
+                                   | http://127.0.0.1:8001
+
+À savoir : Memurai Developer s'arrête après 10 jours sans redémarrage. Il
+suffit de le relancer avec net start Memurai.
+
+
+============================================================================
+EXERCICE 2 : RANGER ET RELIRE UNE COPIE (4 POINTS)
+============================================================================
+
+Fichier : cache.py. But : garder une liste de produits dans Redis, puis la
+relire.
+
+Redis range du texte, pas une liste Python. Il faut donc transformer la
+liste en texte, puis faire l'inverse.
+
+--- Exemple ---
+
+    texte = json.dumps([1, 2, 3])     # la liste devient un texte
+    r.set("nombres", texte, ex=30)    # rangé pour 30 secondes
+
+    texte = r.get("nombres")          # le texte, ou None si absent
+    liste = json.loads(texte)         # le texte redevient une liste
+
+--- À faire ---
+
+  - garder_copie(cle, produits) : transforme la liste en texte, puis la
+    range pendant DUREE secondes.
+  - lire_copie(cle) : lit la clé. Si Redis répond None, renvoie None. Sinon,
+    renvoie la liste.
+
+Coup de pouce : None veut dire « rien ». On le teste avec if texte is None:
+
+Question 2. Pourquoi donner une durée de vie à la copie, au lieu de la
+garder pour toujours ?
+
+............................................................................
+............................................................................
+............................................................................
+
+
+============================================================================
+EXERCICE 3 : LE CACHE (5 POINTS)
+============================================================================
+
+Fichier : cache.py. But : chercher dans Redis d'abord, et dans la base
+seulement si besoin.
+
+Complétez lire_avec_redis(categorie). La fonction renvoie deux choses : la
+liste, et sa source ("redis" ou "base").
+
+--- À faire ---
+
+  1. Fabriquer la clé : "produits:" + categorie
+  2. Chercher la copie avec lire_copie.
+  3. Si elle existe, renvoyer la copie et "redis".
+  4. Sinon, lire la base avec base.lire_produits(categorie).
+  5. Garder une copie avec garder_copie.
+  6. Renvoyer la liste et "base".
+
+--- Coup de pouce : le code à trous ---
+
+    cle = ...
+    produits = lire_copie(cle)
+    if produits is not None:
+        return produits, ...
+    produits = ...
+    garder_copie(..., ...)
+    return produits, "base"
+
+Question 3. Pourquoi met-on la catégorie dans le nom de la clé ? Que se
+passerait-il avec une seule clé « produits » ?
+
+............................................................................
+............................................................................
+............................................................................
+
+
+============================================================================
+EXERCICE 4 : CRÉER UNE ADRESSE FASTAPI (2 POINTS)
+============================================================================
+
+Fichier : main.py. But : rendre la liste rapide disponible sur le site.
+
+Cette adresse existe déjà et sert de modèle :
+
+    @app.get("/produits/sans-redis")
+    def produits_sans_redis(categorie: Categorie = Categorie.toutes):
+        return repondre(lire_sans_redis, categorie)
+
+  - @app.get(...) indique l'adresse à laquelle la fonction répond.
+  - categorie est lue dans l'adresse : /produits/sans-redis?categorie=sport
+  - repondre appelle la fonction de lecture et mesure sa durée.
+
+--- À faire ---
+
+Créez l'adresse /produits/avec-redis. Elle utilise cache.lire_avec_redis.
+Donnez à votre fonction un nom différent.
+
+Essayez ensuite sur la page : cliquez deux fois sur « Lire avec Redis » et
+comparez.
+
+--- Voir la copie dans Redis ---
+
+Dans memurai-cli ou redis-cli, tapez aussitôt :
+
+    KEYS produits:*
+    TTL produits:toutes
+
+KEYS montre les clés qui commencent par « produits: ». On l'utilise pour
+apprendre, jamais sur un vrai site : elle bloque Redis pendant la recherche.
+
+Question 4. Quelle est la source de la première lecture ? Et de la
+deuxième ? Pourquoi ?
+
+............................................................................
+............................................................................
+............................................................................
+
+
+============================================================================
+EXERCICE 5 : QUAND UN PRIX CHANGE (2 POINTS)
+============================================================================
+
+Fichier : cache.py. But : ne jamais laisser un ancien prix à l'écran.
+
+--- Voir le problème ---
+
+  1. Cliquez sur « Lire avec Redis ».
+  2. Changez le prix d'un produit de la liste, en bas de la page.
+  3. Cliquez aussitôt sur « Lire avec Redis » : l'ancien prix est toujours
+     là !
+
+La base est à jour, mais pas la copie dans Redis. Il faut la supprimer. On
+dit invalider le cache.
+
+--- À faire ---
+
+Complétez supprimer_copies(categorie). Un produit de sport apparaît dans
+deux listes : il faut supprimer la clé produits:toutes et la clé de sa
+catégorie.
+
+    r.delete("cle1", "cle2")     # supprime deux clés d'un coup
+
+Question 5. Pourquoi ne pas supprimer aussi les copies des autres
+catégories ?
+
+............................................................................
+............................................................................
+............................................................................
+
+
+============================================================================
+EXERCICE 6 : MESURER LE GAIN (1 POINT)
+============================================================================
+
+But : prouver avec des chiffres que Redis est utile.
+
+  1. Sur la page, cliquez sur « Lancer la mesure » et notez les temps.
+  2. Dans le second terminal, tapez python mesure.py : 10 clients demandent
+     la liste en même temps.
+  3. Remplissez le tableau.
+
+Mesure                           | Sans Redis     | Avec Redis    
+---------------------------------+----------------+---------------
+Page : temps de lecture (ms)     |                |               
+mesure.py : temps médian (ms)    |                |               
+mesure.py : requêtes par seconde |                |               
+
+Le temps médian est celui du milieu : la moitié des demandes vont plus vite,
+l'autre moitié moins vite.
+
+Question 6. La lecture est beaucoup plus rapide, mais le client voit un gain
+plus petit. Pourquoi ?
+
+............................................................................
+............................................................................
+............................................................................
+
+
+============================================================================
+3. À RENDRE
+============================================================================
+
+  - les fichiers cache.py et main.py ;
+  - cet énoncé, avec le tableau de mesures et vos réponses.
+
+--- Barème ---
+
+Partie                                  | Points
+----------------------------------------+-------
+Exercice 1 : créer la base Redis        | 3
+Exercice 2 : ranger et relire une copie | 4
+Exercice 3 : le cache                   | 5
+Exercice 4 : l'adresse FastAPI          | 2
+Exercice 5 : quand un prix change       | 2
+Exercice 6 : mesurer                    | 1
+Les 6 questions (un demi-point chacune) | 3
+Total                                   | 20
+
+--- Pour ceux qui ont fini ---
+
+Arrêtez Redis, puis cliquez sur « Lire avec Redis » : une erreur s'affiche.
+Modifiez lire_avec_redis pour que le site lise la base quand Redis est en
+panne. Indice : try et except redis.ConnectionError
+
+Pour arrêter Redis : net stop Memurai (Windows, administrateur),
+brew services stop redis (Mac) ou sudo service redis-server stop (Linux).

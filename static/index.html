@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Produits : sans et avec Redis</title>
+<style>
+:root{--encre:#1f1a1c;--rouge:#b02823;--gris:#635a5e;--fond:#f5f2f3;--trait:#ddd6d8}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;color:var(--encre);background:#fff}
+main{max-width:1000px;margin:auto;padding:32px 20px 60px}h1{font-size:30px;margin:0 0 4px}h2{font-size:21px;margin:36px 0 12px}
+p{margin:0 0 12px}.aide{color:var(--gris)}.ligne{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:grid;gap:4px;font-size:14px;color:var(--gris)}select,input,button{font:inherit;padding:9px 12px;border:1px solid #8a8084;border-radius:6px;background:#fff;color:var(--encre)}
+input{width:120px}button{cursor:pointer;font-weight:600}button.gris{background:var(--gris);border-color:var(--gris);color:#fff}button.rouge{background:var(--rouge);border-color:var(--rouge);color:#fff}
+button:disabled{opacity:.5;cursor:wait}:focus-visible{outline:3px solid #1f6fb2;outline-offset:2px}
+#etat{margin:18px 0;padding:14px 16px;background:var(--fond);border-radius:6px;min-height:54px}
+.cadre{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--trait);white-space:nowrap}th{font-size:14px;color:var(--gris)}.n{text-align:right;font-variant-numeric:tabular-nums}
+.barre{display:grid;grid-template-columns:190px 1fr 100px;gap:12px;align-items:center;margin:10px 0}.piste{height:26px}.piste div{height:100%;min-width:3px;border-radius:0 4px 4px 0}
+.barre b{text-align:right;font-variant-numeric:tabular-nums}#gain{font-size:24px;font-weight:700;color:var(--rouge);margin-top:16px}
+@media(max-width:600px){.barre{grid-template-columns:1fr 90px}.barre .piste{grid-column:1/3;grid-row:2}}
+</style></head><body><main>
+<h1>Produits : sans et avec Redis</h1>
+<p class="aide">La base calcule la note moyenne de 2 000 produits à partir de 200 000 avis. Redis garde le résultat pendant 60 secondes.</p>
+
+<h2>1. Mesurer avant et après</h2>
+<div class="ligne"><label>Nombre d'essais<input id="essais" type="number" min="5" max="200" value="30"></label>
+<button id="mesurer" class="rouge">Lancer la mesure</button></div>
+<div id="resultat" aria-live="polite" style="margin-top:16px"></div>
+
+<h2>2. Lire la liste</h2>
+<div class="ligne"><label>Catégorie<select id="categorie"><option>toutes</option><option>informatique</option><option>maison</option><option>sport</option><option>livres</option></select></label>
+<button id="sans" class="gris">Lire sans Redis</button><button id="avec" class="rouge">Lire avec Redis</button><button id="vider">Vider le cache</button></div>
+<div id="etat" role="status">Chargement de la liste…</div>
+<div class="cadre"><table><thead><tr><th class="n">N°</th><th>Produit</th><th>Catégorie</th><th class="n">Prix (DH)</th><th class="n">Note</th><th class="n">Avis</th></tr></thead><tbody id="liste"></tbody></table></div>
+
+<h2>3. Changer un prix</h2>
+<p class="aide">Après l'exercice 5, le changement supprime la copie dans Redis : la lecture suivante montre le bon prix.</p>
+<form id="prix" class="ligne"><label>N° du produit<input id="numero" type="number" min="1" required></label><label>Nouveau prix<input id="montant" type="number" min="0.01" step="0.01" required></label><button>Enregistrer</button></form>
+</main><script>
+const $=id=>document.getElementById(id), nb=x=>x.toLocaleString('fr-FR',{maximumFractionDigits:2});
+async function appel(url,options){let rep;try{rep=await fetch(url,options)}catch{throw Error("L'application ne répond pas.")}
+  if(rep.status===404&&url.includes('avec-redis'))throw Error("L'adresse /produits/avec-redis n'existe pas encore : c'est l'exercice 4.");
+  const d=await rep.json();if(!rep.ok)throw Error(typeof d.detail==='string'?d.detail:'Valeur incorrecte.');return d}
+async function occuper(bouton,zone,action){bouton.disabled=true;try{await action()}catch(e){zone.textContent=e.message}finally{bouton.disabled=false}}
+function lire(bouton,mode){occuper(bouton,$('etat'),async()=>{const d=await appel(`/produits/${mode}?categorie=${$('categorie').value}`);
+  $('etat').textContent=`Réponse de : ${d.source}. Temps : ${nb(d.temps_ms)} ms.`;
+  $('liste').replaceChildren(...d.produits.map(p=>{const tr=document.createElement('tr');[p.id,p.nom,p.categorie,nb(p.prix),nb(p.note),p.nb_avis].forEach((v,i)=>{const td=tr.insertCell();td.textContent=v;if(i!=1&&i!=2)td.className='n'});return tr}))})}
+$('sans').onclick=e=>lire(e.target,'sans-redis');$('avec').onclick=e=>lire(e.target,'avec-redis');
+$('vider').onclick=e=>occuper(e.target,$('etat'),async()=>{$('etat').textContent=(await appel('/cache/vider',{method:'POST'})).message+'.'});
+$('prix').onsubmit=e=>{e.preventDefault();occuper(e.submitter,$('etat'),async()=>{const d=await appel(`/produits/${$('numero').value}/prix`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({prix:Number($('montant').value)})});
+  $('etat').textContent=`Produit ${d.id} : nouveau prix ${nb(d.prix)} DH. `+'Relisez la liste avec Redis : le prix est-il à jour ?'})};
+$('mesurer').onclick=e=>{const z=$('resultat');z.textContent='Mesure en cours…';occuper(e.target,z,async()=>{const d=await appel(`/mesure?essais=${$('essais').value}`);
+  const l=[['Sans Redis',d.sans_redis.mediane_ms,'--gris'],['Redis, 1re lecture',d.premiere_lecture_avec_redis_ms,'--gris'],['Redis, lectures suivantes',d.avec_redis.mediane_ms,'--rouge']],max=Math.max(...l.map(x=>x[1]));z.replaceChildren();
+  for(const[nom,ms,c]of l){const b=document.createElement('div');b.className='barre';b.innerHTML='<span></span><div class="piste"><div></div></div><b></b>';b.children[0].textContent=nom;b.children[1].firstChild.style.cssText=`width:${ms/max*100}%;background:var(${c})`;b.children[2].textContent=nb(ms)+' ms';z.append(b)}
+  const g=document.createElement('div');g.id='gain';g.textContent=`${nb(d.fois_plus_rapide)} fois plus rapide avec Redis`;const n=document.createElement('p');n.className='aide';n.textContent=`Temps médian sur ${d.essais} essais, mesuré dans l'application.`;z.append(g,n)})};
+$('sans').click();
+</script></body></html>
